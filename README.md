@@ -4,6 +4,7 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Notion API](https://img.shields.io/badge/Notion-API%202022--06--28-black?logo=notion)
 ![Claude AI](https://img.shields.io/badge/Claude-AI-orange?logo=anthropic)
+[![CI](https://github.com/Alpha-Ldz/notion-cv-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/Alpha-Ldz/notion-cv-pipeline/actions/workflows/ci.yml)
 
 > End-to-end Python pipeline: from a job posting URL to a tailored CV and cover letter — powered by the Notion API and Claude AI.
 

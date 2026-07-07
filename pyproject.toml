@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "candidature"
+version = "1.0.0"
+description = "End-to-end job application pipeline — Notion → CV + cover letter"
+requires-python = ">=3.11"
+dependencies = [
+    "notion-client==3.0.0",
+    "python-docx==1.2.0",
+    "requests==2.33.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+candidature = "candidature.cli:main"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]   # pycodestyle errors, Pyflakes, isort
+ignore = ["E501"]           # line too long — handled by formatter
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

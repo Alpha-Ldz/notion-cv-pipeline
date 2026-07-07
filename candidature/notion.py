@@ -1,0 +1,91 @@
+"""Shared Notion API helpers."""
+
+from __future__ import annotations
+
+import re
+
+from notion_client import Client
+
+NOTION_API_VERSION = "2022-06-28"
+
+
+def normalize_notion_id(raw: str) -> str:
+    """Parse any Notion URL, UUID (with or without dashes), or slug into a standard UUID.
+
+    Handles:
+    - Plain UUIDs with or without dashes
+    - Full Notion page URLs
+    - Database view URLs with the page ID in the ?p= query param
+    """
+    raw = raw.strip().rstrip("/").replace("\\", "")
+
+    # Database view URLs: notion.so/<db>?v=<view>&p=<page_id>
+    p_match = re.search(r"[?&]p=([0-9a-f-]{32,36})", raw, flags=re.IGNORECASE)
+    if p_match:
+        raw = p_match.group(1)
+
+    raw = raw.split("?")[0]
+    hex_only = re.sub(r"[^0-9a-f]", "", raw, flags=re.IGNORECASE).lower()
+    match = re.search(r"([0-9a-f]{32})$", hex_only)
+    if not match:
+        raise ValueError(f"Unrecognized Notion ID: {raw!r}")
+    h = match.group(1)
+    return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
+
+
+def prop_value(props: dict, name: str):
+    """Extract a typed value from a Notion page properties dict.
+
+    Supports: title, rich_text, select, multi_select, number, checkbox,
+    date, url, relation, people. Returns None for unknown or missing properties.
+    """
+    p = props.get(name)
+    if p is None:
+        return None
+    t = p.get("type")
+    if t == "title":
+        return "".join(r["plain_text"] for r in p["title"])
+    if t == "rich_text":
+        return "".join(r["plain_text"] for r in p["rich_text"])
+    if t == "select":
+        return p["select"]["name"] if p["select"] else None
+    if t == "multi_select":
+        return [o["name"] for o in p["multi_select"]]
+    if t == "number":
+        return p["number"]
+    if t == "checkbox":
+        return p["checkbox"]
+    if t == "date":
+        return p["date"]["start"] if p["date"] else None
+    if t == "url":
+        return p["url"]
+    if t == "relation":
+        return [r["id"] for r in p["relation"]]
+    if t == "people":
+        return [u.get("name", u["id"]) for u in p["people"]]
+    return None
+
+
+def query_database(notion: Client, db_id: str, ds_id: str | None = None) -> list[dict]:
+    """Return all pages from a Notion database, handling pagination automatically.
+
+    Args:
+        notion: Authenticated Notion client.
+        db_id:  Database ID (hex, with or without dashes).
+        ds_id:  Optional data-source ID for the Notion 2025+ API. When provided
+                and the client exposes `data_sources`, the newer endpoint is used;
+                otherwise falls back to the classic `databases.query`.
+    """
+    results: list[dict] = []
+    cursor: str | None = None
+    use_ds = bool(ds_id) and hasattr(notion, "data_sources")
+
+    while True:
+        kwargs: dict = {"data_source_id": ds_id} if use_ds else {"database_id": db_id}
+        if cursor:
+            kwargs["start_cursor"] = cursor
+        resp = notion.data_sources.query(**kwargs) if use_ds else notion.databases.query(**kwargs)
+        results.extend(resp["results"])
+        if not resp.get("has_more"):
+            return results
+        cursor = resp["next_cursor"]

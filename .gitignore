@@ -28,3 +28,8 @@ output/
 # OS
 .DS_Store
 Thumbs.db
+
+# Claude Code — local config and conversation history
+.claude/projects/
+.claude/settings.json
+.claude/settings.local.json

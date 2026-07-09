@@ -82,12 +82,12 @@ I18N = {
     },
 }
 
-_CV_NAME           = os.environ.get("CV_NAME",           "Pierre-Louis LANDOUZI")
-_CV_EMAIL          = os.environ.get("CV_EMAIL",          "your.email@example.com")
-_CV_PHONE          = os.environ.get("CV_PHONE",          "+33 6 00 00 00 00")
-_CV_CITY           = os.environ.get("CV_CITY",           "Lille, France")
-_CV_NATIONALITY_FR = os.environ.get("CV_NATIONALITY_FR", "Nationalité française")
-_CV_NATIONALITY_EN = os.environ.get("CV_NATIONALITY_EN", "French nationality")
+_CV_NAME           = os.environ.get("CV_NAME",           "")
+_CV_EMAIL          = os.environ.get("CV_EMAIL",          "")
+_CV_PHONE          = os.environ.get("CV_PHONE",          "")
+_CV_CITY           = os.environ.get("CV_CITY",           "")
+_CV_NATIONALITY_FR = os.environ.get("CV_NATIONALITY_FR", "")
+_CV_NATIONALITY_EN = os.environ.get("CV_NATIONALITY_EN", "")
 
 PROFIL_FALLBACK = {
     "name": _CV_NAME,

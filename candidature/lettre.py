@@ -39,9 +39,9 @@ def fetch_candidature(notion: Client, cand_id: str) -> dict:
 
 def fetch_profil(notion: Client) -> dict:
     return {
-        "name":  os.environ.get("CV_NAME",  "Pierre-Louis LANDOUZI"),
-        "email": os.environ.get("CV_EMAIL", "your.email@example.com"),
-        "tel":   os.environ.get("CV_PHONE", "+33 6 00 00 00 00"),
+        "name":  os.environ.get("CV_NAME",  ""),
+        "email": os.environ.get("CV_EMAIL", ""),
+        "tel":   os.environ.get("CV_PHONE", ""),
     }
 
 

@@ -6,47 +6,77 @@
 ![Claude AI](https://img.shields.io/badge/Claude-AI-orange?logo=anthropic)
 [![CI](https://github.com/Alpha-Ldz/notion-cv-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/Alpha-Ldz/notion-cv-pipeline/actions/workflows/ci.yml)
 
-> Paste a job posting URL. Claude analyses the role, writes the cover letter, and triggers the pipeline. A tailored CV + cover letter land in Notion — automatically.
+> Paste a job URL. In seconds, Claude analyses the role, writes a tailored cover letter, and triggers a Python pipeline that generates a bilingual CV + cover letter and uploads everything to Notion — automatically.
 
-Built to automate my own job search as a Data Engineer / MLOps engineer.
-
----
-
-## How it actually works
-
-The entry point is not a command — it's a conversation with Claude.
-
-```
-You:  "https://company.com/jobs/data-engineer"
-         │
-         ▼
-  Claude Code (SKILL.md)
-   ├─ Parses the job posting
-   ├─ Scores the fit: High / Medium / Low
-   ├─ Maps ATS keywords → your real skills
-   ├─ Writes a tailored cover letter (≤ 3 paragraphs, direct tone)
-   └─ Creates the Notion page + triggers the pipeline
-                  │
-                  ▼
-      python -m candidature run <page_id>
-       ├─ CV FR + EN  (.docx, uploaded to Notion)
-       └─ Cover letter (.docx, uploaded to Notion)
-```
-
-**Notion is the data layer**: your experiences, skills, and education live in relational databases. Claude selects the relevant subset for each application; the pipeline assembles the document.
+A personal production system, not a demo. It has processed real job applications and runs on every new posting I find.
 
 ---
 
-## The Claude skill
+## What makes this interesting
+
+This is an end-to-end **agentic AI workflow** — a Claude Code skill acts as the decision layer while a deterministic Python engine handles document generation. The two layers are cleanly separated:
+
+| Layer | Responsibility |
+|---|---|
+| **Claude skill** (`.claude/skills/`) | Analyse, decide, orchestrate |
+| **Python pipeline** (`candidature/`) | Fetch data, build documents, upload |
+| **Notion** | Relational data store — single source of truth |
+
+The AI handles the judgement calls (fit scoring, keyword mapping, cover letter tone); Python handles the repeatable logic (document layout, API calls, file uploads). Each layer is independently testable.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A([Job posting URL]) --> B[Claude Code skill]
+
+    B --> C{Fetch job\nposting}
+    C -->|Anti-bot blocked| D[Request text paste]
+    C --> E[Parse: role · stack · location · requirements]
+
+    E --> F{Duplicate check\nNotion DB by company}
+    F -->|Already exists| G([Skip — link to existing page])
+    F -->|New| H[Score fit: High / Medium / Low]
+
+    H --> I[Map ATS keywords → profile skills]
+    I --> J[Write cover letter ≤ 3 paragraphs]
+
+    J --> K[Create Notion page\nAll properties + letter + analysis]
+
+    K --> L[python -m candidature run page_id]
+
+    L --> M[Fetch experiences · skills · education\nfrom Notion relational DBs]
+    M --> N[Build CV FR .docx]
+    M --> O[Build CV EN .docx]
+    M --> P[Format cover letter .docx]
+
+    N --> Q[Upload to Notion]
+    O --> Q
+    P --> Q
+
+    Q --> R([Recap: Notion link · priority · files])
+```
+
+---
+
+## Claude skills
 
 Two skills live in `.claude/skills/`:
 
 | Skill | Trigger | What it does |
 |---|---|---|
-| `candidature` | Paste a job URL or say "apply to this" | Full pipeline: analyse → write → Notion → generate files |
-| `profil` | "Add my experience at X" | Fills the Notion profile databases (experiences, skills, education, hobbies) |
+| `candidature` | Paste a job URL | Full pipeline: analyse → write → Notion → generate files |
+| `profil` | "Add my experience at X" | Maintains Notion profile databases (experiences, skills, education) |
 
-The `candidature` skill drives the full workflow end-to-end. The Python code is the deterministic engine it calls — testable and reusable independently of the AI layer.
+The `candidature` skill implements the full 7-step workflow above. The Python code is the deterministic engine it calls — independently runnable and testable.
+
+### Key guards
+
+- **Duplicate detection**: before creating anything, the skill queries Notion by company name. Duplicate postings are silently skipped with a link to the existing page.
+- **Anti-bot fallback**: if `WebFetch` is blocked, the skill asks for a text paste instead of failing.
+- **Graceful degradation**: if no English-language experiences exist in the profile, the EN CV step is skipped without error.
 
 ---
 
@@ -80,11 +110,13 @@ python -m candidature init --parent <notion_page_id>
 | Database | Purpose |
 |---|---|
 | **Candidatures** | One page per application — links experiences, skills, cover letter |
-| **Expériences** | Work experience entries, FR + EN version for each role |
+| **Expériences** | Work history, FR + EN version per role |
 | **Compétences** | Skills by category |
 | **Formations** | Education entries, FR + EN |
 
-A **Mon Profil** page stores hobbies (FR + EN), read automatically during generation.
+A **Mon Profil** page stores hobbies (FR + EN), read automatically at generation time.
+
+Relations between Candidatures and Expériences/Compétences are resolved at page-creation time by the Claude skill using a cached ID map — no repeated API calls.
 
 ---
 
@@ -100,9 +132,11 @@ cp .env.example .env
 # Fill in NOTION_TOKEN and your profile fields
 export $(grep -v '^#' .env | xargs)
 
-# First time: create all databases in a Notion parent page
+# First time: create all databases under a Notion parent page
 python -m candidature init --parent <notion_page_id>
 ```
+
+Required environment variables are documented in `.env.example`.
 
 ---
 
@@ -113,6 +147,8 @@ pip install -e ".[dev]"
 ruff check .
 pytest
 ```
+
+CI runs on every push to `main`: lint with `ruff`, tests with `pytest`.
 
 ---
 

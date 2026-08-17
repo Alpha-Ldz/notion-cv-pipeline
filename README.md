@@ -114,7 +114,7 @@ python -m candidature init --parent <notion_page_id>
 | **Compétences** | Skills by category |
 | **Formations** | Education entries, FR + EN |
 
-A **Mon Profil** page stores hobbies (FR + EN), read automatically at generation time.
+A **Mon Profil** page stores personal info (name, email, phone, city, LinkedIn, GitHub) and hobbies (FR + EN), read automatically at generation time.
 
 Relations between Candidatures and Expériences/Compétences are resolved at page-creation time by the Claude skill using a cached ID map — no repeated API calls.
 
@@ -129,7 +129,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e .
 
 cp .env.example .env
-# Fill in NOTION_TOKEN and your profile fields
+# Fill in NOTION_TOKEN (personal info lives on the Mon Profil Notion page)
 export $(grep -v '^#' .env | xargs)
 
 # First time: create all databases under a Notion parent page

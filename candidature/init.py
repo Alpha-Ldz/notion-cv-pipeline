@@ -150,25 +150,40 @@ def _create_database(token: str, parent_page_id: str, title: str, properties: di
 
 
 def _create_profil_page(token: str, parent_page_id: str) -> str:
-    """Create the Mon Profil page with Hobbies FR / EN sections."""
+    """Create the Mon Profil page with Informations personnelles + Hobbies FR / EN sections."""
+    def _para(text: str) -> dict:
+        return {"object": "block", "type": "paragraph",
+                "paragraph": {"rich_text": [{"type": "text", "text": {"content": text}}]}}
+
+    def _bullet(text: str) -> dict:
+        return {"object": "block", "type": "bulleted_list_item",
+                "bulleted_list_item": {"rich_text": [{"type": "text", "text": {"content": text}}]}}
+
+    def _h2(text: str) -> dict:
+        return {"object": "block", "type": "heading_2",
+                "heading_2": {"rich_text": [{"type": "text", "text": {"content": text}}]}}
+
     body = {
         "parent": {"type": "page_id", "page_id": parent_page_id},
         "properties": {
             "title": {"title": [{"text": {"content": "Mon Profil"}}]},
         },
         "children": [
-            {"object": "block", "type": "heading_2",
-             "heading_2": {"rich_text": [{"type": "text", "text": {"content": "Hobbies FR"}}]}},
-            {"object": "block", "type": "bulleted_list_item",
-             "bulleted_list_item": {"rich_text": [{"type": "text", "text": {"content": "Ton hobby 1"}}]}},
-            {"object": "block", "type": "bulleted_list_item",
-             "bulleted_list_item": {"rich_text": [{"type": "text", "text": {"content": "Ton hobby 2"}}]}},
-            {"object": "block", "type": "heading_2",
-             "heading_2": {"rich_text": [{"type": "text", "text": {"content": "Hobbies EN"}}]}},
-            {"object": "block", "type": "bulleted_list_item",
-             "bulleted_list_item": {"rich_text": [{"type": "text", "text": {"content": "Your hobby 1"}}]}},
-            {"object": "block", "type": "bulleted_list_item",
-             "bulleted_list_item": {"rich_text": [{"type": "text", "text": {"content": "Your hobby 2"}}]}},
+            _h2("Informations personnelles"),
+            _para("Nom complet : Ton Nom"),
+            _para("Titre professionnel : Ton titre"),
+            _para("Email : toi@exemple.com"),
+            _para("Téléphone : 06 00 00 00 00"),
+            _para("Localisation : Ville"),
+            _para("LinkedIn : https://www.linkedin.com/in/ton-profil/"),
+            _para("Github : https://github.com/ton-user"),
+            _para("Nationalité : Nationalité française"),
+            _h2("Hobbies FR"),
+            _bullet("Ton hobby 1"),
+            _bullet("Ton hobby 2"),
+            _h2("Hobbies EN"),
+            _bullet("Your hobby 1"),
+            _bullet("Your hobby 2"),
         ],
     }
     data = _post(token, "/pages", body)

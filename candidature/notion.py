@@ -8,6 +8,44 @@ from notion_client import Client
 
 NOTION_API_VERSION = "2022-06-28"
 
+# Matches "<PREFIX>_<LANG>.<EXT>" where LANG is FR or EN.
+# Groups: 1 = prefix, 2 = lang, 3 = extension.
+_LANG_FILE_RE = re.compile(r"^(.+)_(FR|EN)\.([A-Za-z0-9]+)$")
+
+
+def _files_after_upsert(
+        existing: list[dict],
+        new_entry: dict,
+        *,
+        prune_other_lang: bool = True,
+) -> list[dict]:
+    """Compute the new files list for a Notion Files property.
+
+    Given the current list of file entries and a new entry to insert, return
+    an updated list that:
+      * removes any existing entry with the same ``name`` as ``new_entry``
+        (so re-uploads replace in place), and
+      * when ``prune_other_lang`` is True and ``new_entry["name"]`` matches
+        the pattern ``<PREFIX>_<LANG>.<EXT>`` (LANG ∈ {FR, EN}), also removes
+        entries matching ``<PREFIX>_<OTHER_LANG>.<EXT>``. Files that do not
+        share the same prefix+extension are preserved untouched.
+
+    The function is pure — it does not mutate ``existing`` — and Notion-free,
+    so it can be unit-tested without hitting the API.
+    """
+    new_name = new_entry.get("name", "")
+    names_to_drop = {new_name}
+
+    if prune_other_lang and new_name:
+        m = _LANG_FILE_RE.match(new_name)
+        if m:
+            prefix, lang, ext = m.group(1), m.group(2), m.group(3)
+            other = "EN" if lang == "FR" else "FR"
+            names_to_drop.add(f"{prefix}_{other}.{ext}")
+
+    kept = [f for f in existing if f.get("name") not in names_to_drop]
+    return kept + [new_entry]
+
 
 def normalize_notion_id(raw: str) -> str:
     """Parse any Notion URL, UUID (with or without dashes), or slug into a standard UUID.

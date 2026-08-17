@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "candidature"
 version = "1.0.0"
 description = "End-to-end job application pipeline — Notion → CV + cover letter"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<4"
 dependencies = [
     "notion-client==3.0.0",
     "python-docx==1.2.0",

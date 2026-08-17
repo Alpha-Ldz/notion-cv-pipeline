@@ -5,6 +5,10 @@ Subcommands:
     python -m candidature run --status "À postuler"  # all with status
     python -m candidature run --no-upload <page_id>  # local only
     python -m candidature init --parent <page_id>    # create Notion workspace
+    python -m candidature migrate-lettre [--dry-run] # one-shot: merge Lettre EN → Lettre de motivation
+    python -m candidature list [--status …] [--dupes] # list candidatures as JSON on stdout
+    python -m candidature clean <page_id> [--dry-run] [--purge-cv-mismatch]
+    python -m candidature delete <page_id> [--dry-run]
 
 Backward-compatible shorthand (no subcommand = run):
     python -m candidature <page_id>
@@ -27,7 +31,7 @@ from .lettre import generate_lettre
 from .notion import query_database
 
 # Known subcommands — anything else is treated as a page_id (backward compat)
-_SUBCOMMANDS = {"run", "init"}
+_SUBCOMMANDS = {"run", "init", "migrate-lettre", "create", "list", "clean", "delete"}
 
 
 def list_candidatures(notion: Client, status_filter: str | None = None) -> list[tuple[str, str, str | None]]:
@@ -150,6 +154,21 @@ def main() -> int:
             return init_main(rest)
         if sub == "run":
             return _cmd_run(rest)
+        if sub == "migrate-lettre":
+            from .migrate import main as migrate_main
+            return migrate_main(rest)
+        if sub == "create":
+            from .create import main as create_main
+            return create_main(rest)
+        if sub == "list":
+            from .admin import cmd_list
+            return cmd_list(rest)
+        if sub == "clean":
+            from .admin import cmd_clean
+            return cmd_clean(rest)
+        if sub == "delete":
+            from .admin import cmd_delete
+            return cmd_delete(rest)
     return _cmd_run(argv)
 
 

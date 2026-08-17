@@ -5,23 +5,15 @@ description: Pipeline complète de candidature depuis un lien d'annonce. À part
 
 # Skill : Candidature de bout en bout
 
-À partir d'un **lien d'annonce** (ou du texte collé), ce skill exécute toute la chaîne :
+Pipeline entièrement piloté par le CLI `candidature`. **Aucun `curl`, aucun JSON écrit à la main dans `/tmp/candidature_*.json`.** L'ancien workflow (payload REST, PATCH, résolution manuelle des relations) est mort.
 
-1. Récupère et analyse l'annonce
-2. Crée la page dans la base **📋 Suivi des Candidatures** (Notion) via l'API REST
-3. Sélectionne expériences + compétences, rédige la lettre de motivation
-4. Lance `generate_all.py <page_id>` → CV FR + EN + lettre générés et uploadés en une commande
-5. Fait un récap (lien Notion + fichiers + points d'attention)
+## Prérequis
 
-## Pré-requis (vérifier au démarrage)
+- `NOTION_TOKEN` exporté : `set -a && source .env && set +a`.
+- Environnement **Poetry** (`poetry run …`). **Ne jamais créer de `.venv/`** ni activer un venv manuel.
+- Les 8 IDs Expériences (FR+EN) et les 4 compétences IA obligatoires sont codés dans `candidature/relations.py`. Le CLI s'en occupe seul.
 
-- **`NOTION_TOKEN`** doit être exporté dans l'environnement. L'API Notion est appelée **directement via curl** (REST) — aucun connecteur MCP Notion n'est nécessaire.
-- Les scripts `cv_from_notion.py` et `lettre_from_notion.py` sont dans le répertoire courant (`.`).
-- **Environnement Python** : les scripts dépendent de `requests`, `notion-client`, `python-docx`, `reportlab` — installés uniquement dans le venv local `.venv/`. **Toujours préfixer les commandes Python par `source .venv/bin/activate &&`** sinon `ModuleNotFoundError: No module named 'requests'`.
-
-## IDs Notion
-
-### Databases (à utiliser dans les appels curl)
+## Contexte Notion (pour référence)
 
 | Base | Database ID |
 |---|---|
@@ -30,153 +22,110 @@ description: Pipeline complète de candidature depuis un lien d'annonce. À part
 | Compétences | `1bd22b2f-d790-4708-9f1d-b0f86f9c1f98` |
 | Formations | `8d83cdd6-c5a9-4661-8e0a-5c5711092681` |
 
-> **Attention** : ces IDs sont les *Database IDs* de l'API REST, pas les *Data Source IDs*. Ne pas les confondre.
+Propriétés Candidatures (noms exacts, gérés par le CLI) : `Entreprise` (title) · `Poste` (rich_text) · `URL de l'offre` (url) · `Statut` (select) · `Priorité` (select : Haute/Moyenne/Basse) · `Localisation CV` (rich_text) · `Langue CV` (select : FR/EN) · `Lettre de motivation` (rich_text) · `Expériences sélectionnées` (relation) · `Compétences sélectionnées` (relation) · `Date de candidature` (date) · `CV` (files, géré par les scripts) · `CV généré` / `Lettre générée` (checkbox, gérés par les scripts).
 
-### Propriétés de Candidatures (noms exacts)
-
-- `Entreprise` (titre) · `Poste` (rich_text) · `URL de l'offre` (url)
-- `Statut` (select : `À postuler`, `Candidature envoyée`, `Relance`, `Entretien prévu`, `Refusé`, `Accepté`)
-- `Priorité` (select : `Haute`, `Moyenne`, `Basse`)
-- `Localisation CV` (rich_text) · `Langue CV` (select : `FR`, `EN`)
-- `Lettre de motivation` (rich_text) · `Lettre générée` (checkbox) · `CV généré` (checkbox) · `CV` (files)
-- `Expériences sélectionnées` (relation → Expériences) · `Compétences sélectionnées` (relation → Compétences)
-- `Notes` (rich_text) · `Contact RH` (rich_text) · `Date de candidature` (date)
-
-> Les cases `CV généré` / `Lettre générée` et la propriété `CV` sont gérées **par les scripts** — ne pas les remplir à la main.
-
----
+> Ne pas remplir `CV`, `CV généré`, `Lettre générée` à la main — c'est le boulot du CLI.
 
 ## Étape 1 — Récupérer l'annonce
 
-`WebFetch` sur l'URL. **Cas jobup.ch** : l'URL listing (`?jobid=xxx`) ne charge pas les détails ; utiliser l'URL directe :
-```
-https://www.jobup.ch/en/jobs/detail/<jobid>/
-```
+`WebFetch` sur l'URL.
 
-Si le site bloque (LinkedIn, anti-bot, page vide), demander à l'utilisateur de **coller le texte** de l'annonce.
+- **jobup.ch** : l'URL listing (`?jobid=…`) ne charge pas les détails. Utiliser `https://www.jobup.ch/en/jobs/detail/<jobid>/`.
+- Si blocage (LinkedIn, anti-bot, page vide) → demander à l'utilisateur de coller le texte.
 
-Extraire : entreprise, intitulé, ville + pays, **langue de l'annonce**, missions clés, stack technique, mots-clés ATS.
+Extraire : entreprise, intitulé, ville + pays, langue de l'annonce, missions clés, stack technique, mots-clés ATS.
 
-## Étape 2 — Décider (appliquer les règles)
+## Étape 2 — Décider
 
-Lire `references/regles-generation.md` pour le détail. En résumé :
+Charger `references/regles-generation.md` pour le détail. En résumé :
 
-- **Priorité** : évaluer l'adéquation avec le profil de Pierre-Louis (Data Engineer, 3+ ans, AI/LLM infra, K8s, Python/pandas/DuckDB, agentic AI). `Haute` = fort match (infra data + IA/LLM), `Moyenne` = match partiel, `Basse` = éloigné mais à tracer. **Toujours créer la candidature**, même en `Basse`.
-- **Localisation CV** : ville de l'annonce. Suisse romande → `Genève` ou `Lausanne`. France → ville (souvent `Lille`). Remote → ville de l'employeur.
-- **Langue CV** : = **langue de l'annonce** (`FR` ou `EN`).
-- **Lettre de motivation** : ≤ 3 paragraphes, ton direct, mots-clés ATS intégrés, **personnalisation entreprise obligatoire**, langue = langue de l'annonce.
-- **Message à l'employeur** : court (≤ 80 mots), conversationnel, à coller dans un InMail LinkedIn ou un email d'intro. Adressé nommément au recruteur quand son prénom est connu (`Hi Louisa,` / `Bonjour Sophie,`), à défaut générique (`Bonjour,`). Doit contenir : (1) hook spécifique sur l'annonce ou l'entreprise, (2) phrase de positionnement (stack + zone géographique), (3) call to action sobre. Langue = langue de l'annonce. Distinct de la lettre de motivation : ton plus direct, plus court.
-- **Compétences** : **toujours** les 4 IA obligatoires (voir cache) + compétences de l'annonce qui correspondent au profil.
+- **Priorité** : `Haute` = data + IA/LLM, `Moyenne` = data classique, `Basse` = éloigné. **Toujours créer**, même en `Basse`.
+- **Localisation CV** : ville de l'annonce (Suisse romande → `Genève` ou `Lausanne` ; France → ville, souvent `Lille` ; Remote → ville employeur).
+- **Langue CV** : langue de l'annonce (`FR` ou `EN`).
+- **Compétences** : nommer par nom (le CLI résout via `candidature/relations.py`). Les 4 IA obligatoires sont auto-injectées (Claude Code, API Claude, Agentic AI, Ollama).
+- **Lettre** : ≤ 3 paragraphes, ton direct, mots-clés ATS, personnalisation entreprise obligatoire.
+- **Message à l'employeur** : ≤ 80 mots, conversationnel, pour InMail/email. Langue = annonce.
 
-## Étape 3 — Anti-doublon
+## Étape 3 — Préparer les fichiers texte
 
-Chercher dans la base Candidatures par nom d'entreprise :
+Écrire la lettre dans `/tmp/lettre_<slug>.txt` (langue = langue de l'annonce).
 
-```bash
-curl -s -X POST "https://api.notion.com/v1/databases/e6324116-eac3-42a5-aa66-d022affc63bd/query" \
-  -H "Authorization: Bearer $NOTION_TOKEN" \
-  -H "Notion-Version: 2022-06-28" \
-  -H "Content-Type: application/json" \
-  -d '{"filter":{"property":"Entreprise","title":{"contains":"<NOM_ENTREPRISE>"}}}'
-```
-
-Si un résultat est trouvé avec le même poste, signaler et demander si on met à jour l'existant ou on en crée un nouveau.
-
-## Étape 4 — Résoudre les relations
-
-**Utiliser `references/relations-cache.md` directement** — les IDs sont stables. Pas besoin de refetch à chaque fois.
-
-- **Expériences** : copier-coller le JSON array complet depuis la cache (toutes les 8 pages FR + EN).
-- **Compétences** : prendre les 4 IA obligatoires + les IDs correspondant aux compétences identifiées à l'étape 2.
-
-Si une compétence de l'annonce n'est **pas dans la cache**, la signaler dans le récap (ne pas créer de compétence sans confirmation). Ne pas faire de curl pour retrouver un ID déjà en cache.
-
-## Étape 5 — Créer la page Candidature
-
-Écrire le payload JSON dans `/tmp/candidature_<slug>.json` puis envoyer :
-
-```bash
-curl -s -X POST "https://api.notion.com/v1/pages" \
-  -H "Authorization: Bearer $NOTION_TOKEN" \
-  -H "Notion-Version: 2022-06-28" \
-  -H "Content-Type: application/json" \
-  -d @/tmp/candidature_<slug>.json
-```
-
-**Structure du payload** :
+Écrire l'analyse dans `/tmp/analysis_<slug>.json` :
 
 ```json
 {
-  "parent": {"database_id": "e6324116-eac3-42a5-aa66-d022affc63bd"},
-  "properties": {
-    "Entreprise": {"title": [{"text": {"content": "<NOM>"}}]},
-    "Poste": {"rich_text": [{"text": {"content": "<INTITULÉ>"}}]},
-    "URL de l'offre": {"url": "<URL_ANNONCE>"},
-    "Statut": {"select": {"name": "À postuler"}},
-    "Priorité": {"select": {"name": "<Haute|Moyenne|Basse>"}},
-    "Localisation CV": {"rich_text": [{"text": {"content": "<VILLE>"}}]},
-    "Langue CV": {"select": {"name": "<FR|EN>"}},
-    "Lettre de motivation": {"rich_text": [{"text": {"content": "<TEXTE_LETTRE>"}}]},
-    "Expériences sélectionnées": {"relation": [/* array depuis la cache */]},
-    "Compétences sélectionnées": {"relation": [/* array construit */]},
-    "Date de candidature": {"date": {"start": "<AAAA-MM-JJ>"}}
-  },
-  "children": [
-    {"object":"block","type":"heading_2","heading_2":{"rich_text":[{"type":"text","text":{"content":"🎯 Analyse du poste"}}]}},
-    {"object":"block","type":"bulleted_list_item","bulleted_list_item":{"rich_text":[{"type":"text","text":{"content":"Adéquation : <Haute/Moyenne/Basse> — <pourquoi>"}}]}},
-    {"object":"block","type":"bulleted_list_item","bulleted_list_item":{"rich_text":[{"type":"text","text":{"content":"Points forts : <…>"}}]}},
-    {"object":"block","type":"bulleted_list_item","bulleted_list_item":{"rich_text":[{"type":"text","text":{"content":"Points d'attention : <…>"}}]}},
-    {"object":"block","type":"heading_2","heading_2":{"rich_text":[{"type":"text","text":{"content":"🔑 Mots-clés ATS"}}]}},
-    {"object":"block","type":"paragraph","paragraph":{"rich_text":[{"type":"text","text":{"content":"<liste>"}}]}},
-    {"object":"block","type":"heading_2","heading_2":{"rich_text":[{"type":"text","text":{"content":"🧭 Stack / contexte"}}]}},
-    {"object":"block","type":"paragraph","paragraph":{"rich_text":[{"type":"text","text":{"content":"<technos et contexte>"}}]}},
-    {"object":"block","type":"heading_2","heading_2":{"rich_text":[{"type":"text","text":{"content":"💬 Message à l'employeur"}}]}},
-    {"object":"block","type":"paragraph","paragraph":{"rich_text":[{"type":"text","text":{"content":"<message court à coller dans un InMail / email — langue = langue de l'annonce>"}}]}}
-  ]
+  "adequation": "…",
+  "points_forts": ["…", "…"],
+  "points_attention": ["…"],
+  "keywords_ats": "…",
+  "stack_context": "…",
+  "message_employeur": "…"
 }
 ```
 
-Récupérer l'**ID de la page créée** dans la réponse (`d['id']`).
+Les champs manquants sont silencieusement ignorés côté CLI.
 
-## Étape 6 — Générer CV (FR + EN) + lettre en une commande
+## Étape 4 — Créer / mettre à jour la candidature
 
 ```bash
-source .venv/bin/activate && python -m candidature "<page_id>"
+set -a && source .env && set +a && poetry run python -m candidature create \
+  --entreprise   "Nom Entreprise" \
+  --poste        "Intitulé du poste" \
+  --lang         EN \
+  --location     Lausanne \
+  --priority     Basse \
+  --url          "https://…" \
+  --lettre-file  /tmp/lettre_<slug>.txt \
+  --analysis-file /tmp/analysis_<slug>.json \
+  --skills       "Python,Docker,Kubernetes,Terraform,Architecture de systèmes,Anglais"
 ```
 
-Le package `candidature` est le **point d'entrée unique** : il enchaîne la génération CV (boucle FR + EN) puis la lettre, et termine par un récap. Les fichiers de même nom sur Notion sont **remplacés** automatiquement (les autres sont conservés → FR et EN cohabitent).
+Ce que fait le CLI :
 
-### Structure du CV généré
+- déduplique par `(Entreprise, Poste)` — met à jour au lieu de créer si match ;
+- attache les 8 expériences (le script CV filtre par langue) ;
+- injecte les 4 compétences IA obligatoires ;
+- résout les autres compétences par nom et signale les inconnues via `skills_unknown` (ne bloque pas) ;
+- écrit les blocs d'analyse dans la page (heading + bullets) à la création ;
+- lance la génération CV FR + EN + lettre et upload dans Notion (les fichiers de langue opposée sont pruned automatiquement) ;
+- imprime un unique objet JSON structuré sur stdout à la fin. Les logs vont sur stderr.
 
-Le CV comporte 4 sections dans cet ordre : **Formation → Expérience professionnelle → Compétences techniques → Hobbies/Loisirs**.
+Flags utiles :
 
-La section Hobbies est lue automatiquement depuis la page **Mon Profil** (page ID `2cae3c6f2d7c8144a882e034e5bbf2b3`) : blocs `heading_3` "Hobbies FR" / "Hobbies EN" suivis de `bulleted_list_item`. Si la lecture Notion échoue, le fallback `PROFIL_FALLBACK["hobbies"]` dans `candidature/cv.py` prend le relais. Pour modifier les hobbies, éditer la section correspondante dans la page Mon Profil — les CVs générés suivants en tiennent compte automatiquement.
+- `--force-new` : créer un doublon exprès (rare — signale les IDs ignorés dans `duplicates_ignored`).
+- `--no-run` : créer/mettre à jour la page sans générer les fichiers.
+- `--replace-analysis` : lors d'une mise à jour, ajoute de nouveaux blocs d'analyse (par défaut on n'y touche pas pour préserver les édits manuels).
 
-Variantes utiles :
-- `python -m candidature` (sans arg) → traite **toutes** les candidatures de la base. Filtrable avec `--status "À postuler"`.
-- `python -m candidature <page_id> --no-upload` → local seulement, pas d'upload Notion.
+## Étape 5 — Récap
 
-## Étape 7 — Récap
+Parser le JSON stdout du CLI et présenter à l'utilisateur :
 
-Donner à l'utilisateur :
-- le **lien** de la page Notion créée,
-- la **priorité** retenue + une phrase de justification,
-- les **fichiers générés** (CV FR, CV EN, lettre PDF),
-- le **message à l'employeur** (recopier le texte tel quel — c'est ce qu'il colle dans LinkedIn/email),
-- les **points d'attention** (compétence absente de la cache, langue skippée, doublon, annonce illisible…).
+- URL Notion (`.url`).
+- Priorité retenue + justification (issue de l'analyse).
+- Fichiers générés (`.generation.cv_files`, `.generation.lettre_files`).
+- Message à l'employeur (recopier tel quel — c'est ce qui sera collé dans LinkedIn/email).
+- Compétences inconnues (`.skills_unknown`) éventuelles.
+- Points d'attention (issus de l'analyse).
 
 Ne pas changer `Statut` (reste `À postuler` jusqu'à envoi réel) sauf demande explicite.
 
----
+## Utilitaires
 
-## Gestion des erreurs courantes
+- `poetry run python -m candidature list` — toutes les candidatures en JSON.
+- `poetry run python -m candidature list --status "À postuler"` — filtre par statut.
+- `poetry run python -m candidature list --dupes` — repérer les candidatures redondantes `(Entreprise, Poste)`.
+- `poetry run python -m candidature clean <page_id>` — nettoyer les fichiers `Lettre_*_<lang>.docx` incohérents avec `Langue CV`. Ajouter `--purge-cv-mismatch` pour aussi élaguer les CV de la mauvaise langue. `--dry-run` pour prévisualiser.
+- `poetry run python -m candidature delete <page_id>` — archiver la page (Notion API n'a pas de suppression définitive).
+- `poetry run python -m candidature migrate-lettre` — one-shot pour l'ancien champ `Lettre EN`. Déjà exécuté ; à laisser pour l'histoire.
 
+## Erreurs courantes
+
+- **`NOTION_TOKEN` absent** → `set -a && source .env && set +a`.
+- **Poste dupliqué** → la sortie JSON contient `"action": "updated"` avec le `page_id` existant. Comportement normal. Pour forcer un doublon : `--force-new`.
+- **Compétence inconnue** → apparaît dans `skills_unknown` (ne bloque pas). Vérifier l'orthographe, sinon ajouter l'ID dans `candidature/relations.py`.
+- **`ModuleNotFoundError`** → tu as lancé `python -m candidature` sans `poetry run`.
 - **`WebFetch` bloqué** → demander le texte collé.
 - **jobup.ch listing vide** → utiliser l'URL directe `/en/jobs/detail/<jobid>/`.
-- **`NOTION_TOKEN` absent** → s'arrêter avant les scripts, demander de l'exporter.
-- **`ModuleNotFoundError: No module named 'requests'`** → tu as lancé `python -m candidature …` sans activer le venv. Préfixer par `source .venv/bin/activate &&`.
-- **Compétence absente de la cache** → la signaler dans le récap (ne pas créer sans confirmation).
-- **Échec d'upload** → relancer `python -m candidature <page_id>` (idempotent).
-- **`object_not_found` 404 sur curl** → vérifier que le token (`ntn_…`) est bien celui de l'intégration liée aux bases de données, pas un token OAuth d'un autre workspace.
-- **CV qui déborde sur 2 pages** → le template `candidature/template.py` est calibré pour tenir sur une page. Avec la section Hobbies (4 bullets), le budget est ~4 expériences × 5 bullets. Si débordement : raccourcir les bullets dans Notion (propriété `Missions et réalisations`), pas modifier le template à la volée.
-- **`400 Bad Request` sur PATCH /v1/pages avec `name.length should be ≤ 100`** → Notion limite les noms de fichiers à 100 chars. Le bout `<entreprise>_<poste>` est tronqué à 77 chars dans `candidature/cv.py` et `candidature/lettre.py`. Si un poste/entreprise particulièrement long fait encore exploser : raccourcir la valeur `Poste` dans Notion.
+- **`object_not_found` 404** → vérifier que `NOTION_TOKEN` est celui de l'intégration liée aux bases.
+- **CV qui déborde 2 pages** → raccourcir les bullets côté Notion (propriété `Missions et réalisations`), pas le template.
+- **`name.length should be ≤ 100`** → nom de fichier trop long. Raccourcir la valeur `Poste` dans Notion.

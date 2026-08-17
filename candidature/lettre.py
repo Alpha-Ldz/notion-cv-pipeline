@@ -1,8 +1,12 @@
-"""Cover letter generation — fetches Notion text and builds FR + EN .docx files."""
+"""Cover letter generation — fetches Notion text and builds the .docx file.
+
+The language is chosen from the candidature's ``Langue CV`` select property
+(FR or EN, defaulting to FR); the body text always comes from the single
+``Lettre de motivation`` rich_text property.
+"""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import requests
@@ -11,7 +15,8 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Cm, Pt, RGBColor
 from notion_client import Client
 
-from .notion import NOTION_API_VERSION, normalize_notion_id, prop_value
+from .cv import build_contact_line, fetch_profil
+from .notion import NOTION_API_VERSION, _files_after_upsert, normalize_notion_id, prop_value
 
 DB_CANDIDATURES = "e6324116eac342a5aa66d022affc63bd"
 
@@ -31,17 +36,9 @@ def fetch_candidature(notion: Client, cand_id: str) -> dict:
     return {
         "entreprise":   prop_value(props, "Entreprise") or "Entreprise",
         "poste":        prop_value(props, "Poste") or "Poste",
-        "lettre_fr":    prop_value(props, "Lettre de motivation") or "",
-        "lettre_en":    prop_value(props, "Lettre EN") or "",
+        "lettre":       prop_value(props, "Lettre de motivation") or "",
+        "langue_cv":    prop_value(props, "Langue CV") or "FR",
         "localisation": prop_value(props, "Localisation CV") or "",
-    }
-
-
-def fetch_profil(notion: Client) -> dict:
-    return {
-        "name":  os.environ.get("CV_NAME",  ""),
-        "email": os.environ.get("CV_EMAIL", ""),
-        "tel":   os.environ.get("CV_PHONE", ""),
     }
 
 
@@ -182,7 +179,7 @@ def upload_to_notion(
     r = requests.get(f"{base}/pages/{page_id}", headers=headers)
     r.raise_for_status()
     existing   = r.json()["properties"].get(file_property, {}).get("files", [])
-    files_list = [f for f in existing if f.get("name") != file_path.name] + [new_entry]
+    files_list = _files_after_upsert(existing, new_entry, prune_other_lang=True)
 
     r = requests.patch(
         f"{base}/pages/{page_id}",
@@ -210,7 +207,11 @@ def generate_lettre(
         output_dir: str = "output",
         upload: bool = True,
 ) -> list[Path]:
-    """Generate FR and/or EN cover letter .docx files from a Notion candidature page."""
+    """Generate a single cover letter .docx from a Notion candidature page.
+
+    The language is driven exclusively by the ``Langue CV`` select (FR/EN,
+    defaulting to FR). The letter body is read from ``Lettre de motivation``.
+    """
     notion = Client(auth=notion_token)
     candidature_id = normalize_notion_id(candidature_id)
 
@@ -218,37 +219,31 @@ def generate_lettre(
     cand = fetch_candidature(notion, candidature_id)
     print(f"   → {cand['entreprise']} | {cand['poste']}")
 
-    texts = [("FR", cand["lettre_fr"]), ("EN", cand["lettre_en"])]
-    if not any(t for _, t in texts):
-        raise SystemExit("❌ Pas de lettre de motivation (FR ni EN) dans cette candidature.")
+    text = cand["lettre"]
+    if not text:
+        raise SystemExit("❌ Pas de lettre de motivation dans cette candidature.")
+
+    lang = cand["langue_cv"] if cand["langue_cv"] in ("FR", "EN") else "FR"
 
     print("📥 Profil…")
     profil = fetch_profil(notion)
-
-    contact_parts = [p for p in [cand["localisation"], profil.get("email"), profil.get("tel")] if p]
-    contact_info  = " | ".join(contact_parts)
 
     middle = f"{_safe_filename(cand['entreprise'])}_{_safe_filename(cand['poste'])}"
     if len(middle) > 72:
         middle = middle[:72].rstrip("_")
 
     Path(output_dir).mkdir(parents=True, exist_ok=True)
-    generated: list[Path] = []
 
-    for lang, text in texts:
-        if not text:
-            print(f"⏭️  Lettre {lang} — vide, skip")
-            continue
-        output_path = Path(output_dir) / f"Lettre_PierreLouis_{middle}_{lang}.docx"
-        print(f"📝 Génération {lang} → {output_path}")
-        build_lettre_docx(
-            name=profil["name"], contact_info=contact_info,
-            entreprise=cand["entreprise"], poste=cand["poste"],
-            lettre_text=text, output_path=str(output_path), lang=lang,
-        )
-        if upload:
-            upload_to_notion(notion_token, candidature_id, output_path)
-        generated.append(output_path)
+    contact_info = build_contact_line(profil, lang=lang, city_override=cand["localisation"] or None)
+    output_path  = Path(output_dir) / f"Lettre_PierreLouis_{middle}_{lang}.docx"
+    print(f"📝 Génération {lang} → {output_path}")
+    build_lettre_docx(
+        name=profil["name"], contact_info=contact_info,
+        entreprise=cand["entreprise"], poste=cand["poste"],
+        lettre_text=text, output_path=str(output_path), lang=lang,
+    )
+    if upload:
+        upload_to_notion(notion_token, candidature_id, output_path)
 
-    print(f"✅ {'  '.join(str(p.name) for p in generated)}")
-    return generated
+    print(f"✅ {output_path.name}")
+    return [output_path]

@@ -9,7 +9,13 @@ from pathlib import Path
 import requests
 from notion_client import Client
 
-from .notion import NOTION_API_VERSION, normalize_notion_id, prop_value, query_database
+from .notion import (
+    NOTION_API_VERSION,
+    _files_after_upsert,
+    normalize_notion_id,
+    prop_value,
+    query_database,
+)
 from .template import build_cv
 
 # ===========================================================================
@@ -82,34 +88,87 @@ I18N = {
     },
 }
 
-_CV_NAME           = os.environ.get("CV_NAME",           "")
-_CV_EMAIL          = os.environ.get("CV_EMAIL",          "")
-_CV_PHONE          = os.environ.get("CV_PHONE",          "")
-_CV_CITY           = os.environ.get("CV_CITY",           "")
-_CV_NATIONALITY_FR = os.environ.get("CV_NATIONALITY_FR", "")
-_CV_NATIONALITY_EN = os.environ.get("CV_NATIONALITY_EN", "")
-
-PROFIL_FALLBACK = {
-    "name": _CV_NAME,
-    "contact": {
-        "FR": f"{_CV_CITY} | {_CV_EMAIL} | {_CV_PHONE} | {_CV_NATIONALITY_FR}",
-        "EN": f"{_CV_CITY} | {_CV_EMAIL} | {_CV_PHONE} | {_CV_NATIONALITY_EN}",
-    },
-    "hobbies": {
-        "FR": [
-            "Endurance et plein air : Triathlon (préparation d'un semi), randonnée, musculation",
-            "Pilotage tout-terrain : Enduro sur ma KTM",
-            "Projets maker : Claviers split custom fabriqués depuis le PCB, impression 3D, homelab Raspberry Pi auto-hébergé, et modification d'une machine à expresso pour le shot parfait.",
-            "Hors-écran : Longues balades avec mon chien.",
-        ],
-        "EN": [
-            "Endurance and outdoors : Triathlon (training for a middle-distance race), hiking, strength training",
-            "Off-road riding : Enduro on my KTM",
-            "Maker projects : Designing custom split keyboards from the PCB up, 3D printing, a self-hosted Raspberry Pi homelab, and modding an espresso machine for the perfect shot.",
-            "Off-screen : Long walks with my dog.",
-        ],
-    },
+# Mapping from Notion profile labels (lowercased) → internal keys.
+PROFIL_INFO_LABELS = {
+    "nom complet":         "name",
+    "nom":                 "name",
+    "titre professionnel": "title",
+    "email":               "email",
+    "téléphone":           "phone",
+    "telephone":           "phone",
+    "localisation":        "city",
+    "ville":               "city",
+    "linkedin":            "linkedin",
+    "github":              "github",
+    "nationalité":         "nationality_fr",
+    "nationalite":         "nationality_fr",
+    "nationalité fr":      "nationality_fr",
+    "nationalite fr":      "nationality_fr",
+    "nationalité en":      "nationality_en",
+    "nationalite en":      "nationality_en",
 }
+
+# Fallback FR→EN translation for common nationality strings. Used only when
+# `Nationalité EN` isn't set in the Notion profile.
+_FR_TO_EN_NATIONALITY = {
+    "nationalité française":  "French nationality",
+    "française":              "French",
+    "français":               "French",
+    "nationalité belge":      "Belgian nationality",
+    "belge":                  "Belgian",
+    "nationalité suisse":     "Swiss nationality",
+    "suisse":                 "Swiss",
+    "nationalité canadienne": "Canadian nationality",
+    "canadienne":             "Canadian",
+    "canadien":               "Canadian",
+}
+
+EMPTY_PROFIL = {
+    "name": "", "email": "", "phone": "", "city": "",
+    "linkedin": "", "github": "",
+    "nationality_fr": "", "nationality_en": "",
+    "hobbies": {"FR": [], "EN": []},
+}
+
+
+def _clean_url(url: str) -> str:
+    """Strip scheme and www. for a compact CV/lettre display."""
+    if not url:
+        return ""
+    return url.replace("https://", "").replace("http://", "").removeprefix("www.").rstrip("/")
+
+
+def _nationality_for(profil: dict, lang: str) -> str:
+    """Return the nationality string for a given language.
+
+    For EN, prefers `nationality_en` when set; otherwise looks up the FR value
+    in `_FR_TO_EN_NATIONALITY`. Falls back to empty (nationality dropped from
+    the EN contact line) when no translation is available.
+    """
+    if lang == "EN":
+        en = profil.get("nationality_en", "")
+        if en:
+            return en
+        fr = profil.get("nationality_fr", "").strip()
+        return _FR_TO_EN_NATIONALITY.get(fr.lower(), "")
+    return profil.get("nationality_fr", "")
+
+
+def build_contact_line(
+        profil: dict,
+        lang: str = "FR",
+        city_override: str | None = None,
+) -> str:
+    """Assemble the contact line: city | email | phone | linkedin | github | nationality."""
+    parts = [
+        city_override or profil.get("city", ""),
+        profil.get("email", ""),
+        profil.get("phone", ""),
+        _clean_url(profil.get("linkedin", "")),
+        _clean_url(profil.get("github", "")),
+        _nationality_for(profil, lang),
+    ]
+    return " | ".join(p for p in parts if p)
 
 
 # ===========================================================================
@@ -146,7 +205,16 @@ def fetch_candidature(notion: Client, candidature_id: str) -> dict:
 
 
 def fetch_profil(notion: Client) -> dict:
-    """Read hobbies from the Mon Profil Notion page. Falls back to PROFIL_FALLBACK on error."""
+    """Read personal info + hobbies from the Mon Profil Notion page.
+
+    Recognized sections (case-insensitive):
+      • "Informations personnelles" — one field per block, formatted as ``Label : value``.
+        Labels: Nom complet, Titre professionnel, Email, Téléphone, Localisation,
+        LinkedIn, Github.
+      • "Hobbies FR" / "Hobbies EN" — bulleted lists.
+
+    Returns EMPTY_PROFIL on any error.
+    """
     try:
         blocks, cursor = [], None
         while True:
@@ -159,29 +227,48 @@ def fetch_profil(notion: Client) -> dict:
                 break
             cursor = resp["next_cursor"]
 
+        info: dict[str, str] = {}
         hobbies: dict[str, list[str]] = {"FR": [], "EN": []}
-        current_lang: str | None = None
+        section: str | None = None
+
         for b in blocks:
             btype = b["type"]
             text = "".join(r["plain_text"] for r in b.get(btype, {}).get("rich_text", []))
-            if btype in ("heading_2", "heading_3"):
-                if "Hobbies FR" in text:
-                    current_lang = "FR"
-                elif "Hobbies EN" in text:
-                    current_lang = "EN"
+            if btype in ("heading_1", "heading_2", "heading_3"):
+                low = text.lower()
+                if "informations personnelles" in low:
+                    section = "info"
+                elif "hobbies fr" in low:
+                    section = "FR"
+                elif "hobbies en" in low:
+                    section = "EN"
                 else:
-                    current_lang = None
-            elif btype == "bulleted_list_item" and current_lang and text.strip():
-                hobbies[current_lang].append(text.strip())
+                    section = None
+                continue
 
-        result = dict(PROFIL_FALLBACK)
-        if hobbies["FR"] or hobbies["EN"]:
-            result["hobbies"] = hobbies
-        return result
+            if section == "info" and ":" in text:
+                label, value = text.split(":", 1)
+                key = PROFIL_INFO_LABELS.get(label.strip().lower())
+                if key and value.strip():
+                    info[key] = value.strip()
+            elif section in ("FR", "EN") and btype == "bulleted_list_item" and text.strip():
+                hobbies[section].append(text.strip())
+
+        return {
+            "name":            info.get("name", ""),
+            "email":           info.get("email", ""),
+            "phone":           info.get("phone", ""),
+            "city":            info.get("city", ""),
+            "linkedin":        info.get("linkedin", ""),
+            "github":          info.get("github", ""),
+            "nationality_fr":  info.get("nationality_fr", ""),
+            "nationality_en":  info.get("nationality_en", ""),
+            "hobbies":         hobbies,
+        }
 
     except Exception as e:
         print(f"   ⚠️  fetch_profil: {e} → fallback")
-        return PROFIL_FALLBACK
+        return dict(EMPTY_PROFIL)
 
 
 def fetch_experiences(
@@ -286,8 +373,16 @@ def upload_to_notion(
         file_property: str = "CV",
         cv_generated_property: str = "CV généré",
         replace: bool = True,
+        prune_other_lang: bool = False,
 ) -> None:
-    """Upload a .docx to the Files property of a Notion candidature page."""
+    """Upload a .docx to the Files property of a Notion candidature page.
+
+    When ``replace=True``, all existing files on the property are dropped.
+    When ``replace=False``, the same-named file is replaced in place; if
+    ``prune_other_lang`` is also True and the file name matches
+    ``<PREFIX>_<LANG>.<EXT>``, the sibling ``<PREFIX>_<OTHER_LANG>.<EXT>``
+    entry is removed as well.
+    """
     headers = {
         "Authorization": f"Bearer {notion_token}",
         "Notion-Version": NOTION_API_VERSION,
@@ -318,7 +413,7 @@ def upload_to_notion(
         r = requests.get(f"{base}/pages/{page_id}", headers=headers)
         r.raise_for_status()
         existing = r.json()["properties"].get(file_property, {}).get("files", [])
-        files_list = [f for f in existing if f.get("name") != file_path.name] + [new_entry]
+        files_list = _files_after_upsert(existing, new_entry, prune_other_lang=prune_other_lang)
 
     r = requests.patch(
         f"{base}/pages/{page_id}",
@@ -342,20 +437,20 @@ def _safe_filename(s: str) -> str:
 
 def _build_cv_for_language(
         notion: Client,
-        notion_token: str,
         cand: dict,
         profil: dict,
         lang: str,
         output_dir: str,
-        upload: bool,
 ) -> Path | None:
-    """Generate a CV for one language. Returns None if no experiences exist in that language."""
+    """Generate a CV for one language. Returns None if no experiences exist in that language.
+
+    Uploading is intentionally handled by the caller so it can control the
+    ``prune_other_lang`` flag based on how many languages ended up being
+    produced for this candidature.
+    """
     print(f"\n🌐 Génération {lang}…")
 
-    contact = profil["contact"][lang] if isinstance(profil["contact"], dict) else profil["contact"]
-    if cand["localisation_cv"]:
-        parts = contact.split(" | ", 1)
-        contact = f"{cand['localisation_cv']} | {parts[1]}" if len(parts) == 2 else cand["localisation_cv"]
+    contact = build_contact_line(profil, lang=lang, city_override=cand["localisation_cv"] or None)
 
     experiences = fetch_experiences(notion, filter_ids=cand["experiences_ids"] or None, lang=lang)
     if not experiences:
@@ -391,9 +486,6 @@ def _build_cv_for_language(
         "sections": sections,
     }, str(output_path))
 
-    if upload:
-        upload_to_notion(notion_token, cand["_id"], output_path, replace=False)
-
     return output_path
 
 
@@ -406,6 +498,8 @@ def generate_cv_from_candidature(
     """Generate FR + EN CVs for a given Notion candidature page.
 
     Returns the list of generated file paths (1 or 2 depending on available translations).
+    Upload happens after both languages have been built so we can prune the
+    other language's file when only a single language was produced.
     """
     notion = Client(auth=notion_token)
     candidature_id = normalize_notion_id(candidature_id)
@@ -423,11 +517,21 @@ def generate_cv_from_candidature(
     generated: list[Path] = []
     for lang in ("FR", "EN"):
         path = _build_cv_for_language(
-            notion=notion, notion_token=notion_token, cand=cand,
-            profil=profil, lang=lang, output_dir=output_dir, upload=upload,
+            notion=notion, cand=cand, profil=profil, lang=lang, output_dir=output_dir,
         )
         if path is not None:
             generated.append(path)
+
+    if upload and generated:
+        # Prune the other-language sibling only when exactly one CV was produced
+        # this run — otherwise pruning during the loop would delete the sibling
+        # we just uploaded.
+        prune = len(generated) == 1
+        for path in generated:
+            upload_to_notion(
+                notion_token, candidature_id, path,
+                replace=False, prune_other_lang=prune,
+            )
 
     print(f"\n✅ {len(generated)} CV généré(s)")
     return generated

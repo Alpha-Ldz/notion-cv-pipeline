@@ -75,7 +75,7 @@ Même appel, en remplaçant `<POSTE_FR>` par `<POSTE_EN>`, les bullets par leur 
 
 ### Résultat
 
-Signaler les deux IDs de pages créées (FR + EN) et proposer de les ajouter dans la cache `references/relations-cache.md` du skill `candidature`.
+Signaler les deux IDs de pages créées (FR + EN) et proposer de les ajouter dans `candidature/relations.py` (registre statique utilisé par le CLI).
 
 ---
 
@@ -110,7 +110,7 @@ curl -s -X POST "https://api.notion.com/v1/pages" \
 
 ### Résultat
 
-Signaler l'ID de la page créée et proposer de l'ajouter dans la cache `references/relations-cache.md`.
+Signaler l'ID de la page créée et proposer de l'ajouter dans `candidature/relations.py`.
 
 ---
 
@@ -208,5 +208,5 @@ curl -s -X DELETE "https://api.notion.com/v1/blocks/<BLOCK_ID>" \
 ## Après chaque ajout
 
 1. **Afficher le lien Notion** vers la page créée (format `https://notion.so/<id-sans-tirets>`).
-2. **Proposer de mettre à jour `references/relations-cache.md`** du skill `candidature` avec le nouvel ID, pour éviter un refetch lors des prochaines candidatures.
+2. **Proposer de mettre à jour `candidature/relations.py`** avec le nouvel ID (registre statique utilisé par le CLI).
 3. Pour les expériences : rappeler que les deux pages (FR + EN) doivent être liées dans la candidature via `Expériences sélectionnées`.

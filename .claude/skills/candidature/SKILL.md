@@ -28,8 +28,20 @@ Propriétés Candidatures (noms exacts, gérés par le CLI) : `Entreprise` (titl
 
 ## Étape 1 — Récupérer l'annonce
 
-`WebFetch` sur l'URL.
+Essayer dans l'ordre :
 
+### Ashby (`jobs.ashbyhq.com/<org>/<uuid>`)
+L'URL publique est rendue en JS — WebFetch retourne uniquement le titre. Utiliser l'API GraphQL :
+```bash
+curl -s -X POST "https://jobs.ashbyhq.com/api/non-user-graphql" \
+  -H "Content-Type: application/json" \
+  -d '{"operationName":"ApiJobPosting","variables":{"organizationHostedJobsPageName":"<org>","jobPostingId":"<uuid>"},"query":"query ApiJobPosting($organizationHostedJobsPageName: String!, $jobPostingId: String!) { jobPosting(organizationHostedJobsPageName: $organizationHostedJobsPageName, jobPostingId: $jobPostingId) { id title locationName employmentType descriptionHtml } }"}' \
+  | python3 -c "import sys,json,re; d=json.load(sys.stdin); p=d['data']['jobPosting']; print('TITLE:', p['title']); print('LOCATION:', p['locationName']); print('TYPE:', p['employmentType']); print(re.sub('<[^>]+>','',p['descriptionHtml']))"
+```
+Où `<org>` = segment après `jobs.ashbyhq.com/` et `<uuid>` = l'UUID du poste.
+
+### Autres sites
+`WebFetch` sur l'URL directe.
 - **jobup.ch** : l'URL listing (`?jobid=…`) ne charge pas les détails. Utiliser `https://www.jobup.ch/en/jobs/detail/<jobid>/`.
 - Si blocage (LinkedIn, anti-bot, page vide) → demander à l'utilisateur de coller le texte.
 
@@ -126,6 +138,7 @@ Ne pas changer `Statut` (reste `À postuler` jusqu'à envoi réel) sauf demande 
 - **`ModuleNotFoundError`** → tu as lancé `python -m candidature` sans `poetry run`.
 - **`WebFetch` bloqué** → demander le texte collé.
 - **jobup.ch listing vide** → utiliser l'URL directe `/en/jobs/detail/<jobid>/`.
+- **`object_not_found` / 404 sur `pages`** → `NOTION_DB_CANDIDATURES` dans `.env` est le **view ID** (`?v=…`) au lieu du **database ID** (`/p/…`). Dans une URL Notion `https://app.notion.com/p/<DB_ID>?v=<VIEW_ID>`, seul `<DB_ID>` va dans `.env`.
 - **`object_not_found` 404** → vérifier que `NOTION_TOKEN` est celui de l'intégration liée aux bases.
 - **CV qui déborde 2 pages** → raccourcir les bullets côté Notion (propriété `Missions et réalisations`), pas le template.
 - **`name.length should be ≤ 100`** → nom de fichier trop long. Raccourcir la valeur `Poste` dans Notion.

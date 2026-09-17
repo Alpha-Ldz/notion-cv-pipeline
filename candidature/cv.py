@@ -344,19 +344,51 @@ def fetch_formations(notion: Client, lang: str = "FR") -> list[dict]:
     return entries
 
 
-def fetch_competences(notion: Client, filter_ids: list[str] | None = None) -> list[dict]:
+_CATEGORY_TRANSLATIONS: dict[str, dict[str, str]] = {
+    "EN": {
+        "Technique": "Technical",
+        "Outils": "Tools",
+        "IA & LLM": "AI & LLM",
+        "DevOps": "DevOps",
+        "Langues": "Languages",
+        "Soft Skills": "Soft Skills",
+        "Autres": "Other",
+    },
+    "FR": {},  # identity — keep Notion names as-is
+}
+
+# Skill names stored in Notion are French; translate to English for EN CVs.
+_SKILL_NAME_TRANSLATIONS: dict[str, str] = {
+    "Workflows multi-agents / Agentic AI": "Multi-agent Workflows / Agentic AI",
+    "API Claude / Anthropic SDK":          "Claude API / Anthropic SDK",
+    "Ollama / LLM local":                  "Ollama / Local LLM",
+    "Architecture de systèmes":            "Systems Architecture",
+    "Refactorisation / Optimisation":      "Refactoring / Optimisation",
+    "Ingéniosité / Innovation":            "Resourcefulness / Innovation",
+    "Esprit critique / Challengeant":      "Critical Thinking",
+    "Esprit d'équipe":                     "Teamwork",
+    "Anglais":                             "English",
+    "Français":                            "French",
+}
+
+
+def fetch_competences(notion: Client, filter_ids: list[str] | None = None, lang: str = "FR") -> list[dict]:
     """Return skills grouped by category as bullet strings."""
     pages = query_database(notion, DB_COMPETENCES, DS_COMPETENCES)
     if filter_ids:
         pages = [p for p in pages if p["id"] in filter_ids]
 
     s = SCHEMA["competence"]
+    cat_tr = _CATEGORY_TRANSLATIONS.get(lang, {})
+    name_tr = _SKILL_NAME_TRANSLATIONS if lang == "EN" else {}
     by_category: dict[str, list[str]] = {}
     for p in pages:
         props = p["properties"]
         nom       = prop_value(props, s["nom"]) or ""
         categorie = prop_value(props, s["categorie"]) or "Autres"
-        by_category.setdefault(categorie, []).append(nom)
+        label = cat_tr.get(categorie, categorie)
+        display_nom = name_tr.get(nom, nom)
+        by_category.setdefault(label, []).append(display_nom)
 
     bullets = [f"{cat} : {', '.join(items)}" for cat, items in by_category.items()]
     return [{"kind": "bullets", "items": bullets}]
@@ -460,7 +492,7 @@ def _build_cv_for_language(
 
     formations  = fetch_formations(notion, lang=lang)
     print(f"   → {len(formations)} formation(s)")
-    competences = fetch_competences(notion, filter_ids=cand["competences_ids"] or None)
+    competences = fetch_competences(notion, filter_ids=cand["competences_ids"] or None, lang=lang)
 
     t = I18N[lang]
     sections = [

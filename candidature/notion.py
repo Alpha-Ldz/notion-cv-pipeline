@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import re
 
+import httpx
 from notion_client import Client
 
 NOTION_API_VERSION = "2022-06-28"
+_NOTION_BASE = "https://api.notion.com/v1"
 
 # Matches "<PREFIX>_<LANG>.<EXT>" where LANG is FR or EN.
 # Groups: 1 = prefix, 2 = lang, 3 = extension.
@@ -107,23 +110,32 @@ def prop_value(props: dict, name: str):
 def query_database(notion: Client, db_id: str, ds_id: str | None = None) -> list[dict]:
     """Return all pages from a Notion database, handling pagination automatically.
 
-    Args:
-        notion: Authenticated Notion client.
-        db_id:  Database ID (hex, with or without dashes).
-        ds_id:  Optional data-source ID for the Notion 2025+ API. When provided
-                and the client exposes `data_sources`, the newer endpoint is used;
-                otherwise falls back to the classic `databases.query`.
+    Uses httpx directly to call POST /v1/databases/{db_id}/query, bypassing
+    the notion-client 3.x wrapper which removed databases.query.
+    The ds_id parameter is kept for signature compatibility but unused.
     """
+    token = os.environ["NOTION_TOKEN"]
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Notion-Version": NOTION_API_VERSION,
+        "Content-Type": "application/json",
+    }
     results: list[dict] = []
     cursor: str | None = None
-    use_ds = bool(ds_id) and hasattr(notion, "data_sources")
 
-    while True:
-        kwargs: dict = {"data_source_id": ds_id} if use_ds else {"database_id": db_id}
-        if cursor:
-            kwargs["start_cursor"] = cursor
-        resp = notion.data_sources.query(**kwargs) if use_ds else notion.databases.query(**kwargs)
-        results.extend(resp["results"])
-        if not resp.get("has_more"):
-            return results
-        cursor = resp["next_cursor"]
+    with httpx.Client() as client:
+        while True:
+            body: dict = {}
+            if cursor:
+                body["start_cursor"] = cursor
+            resp = client.post(
+                f"{_NOTION_BASE}/databases/{db_id}/query",
+                headers=headers,
+                json=body,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            results.extend(data["results"])
+            if not data.get("has_more"):
+                return results
+            cursor = data["next_cursor"]

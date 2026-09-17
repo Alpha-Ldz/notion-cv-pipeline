@@ -34,7 +34,11 @@ def _make_dup_page(page_id: str, entreprise: str, poste: str) -> dict:
 
 def _make_notion_client(query_results: list[dict], created_id: str = "new-page-id") -> MagicMock:
     notion = MagicMock()
-    notion.databases.query.return_value = {"results": query_results}
+    # Configure both endpoints: query_database() prefers data_sources.query when
+    # available (Notion 2025+ SDK), falls back to databases.query on older ones.
+    response = {"results": query_results, "has_more": False}
+    notion.data_sources.query.return_value = response
+    notion.databases.query.return_value = response
     notion.pages.create.return_value = {
         "id": created_id,
         "url": f"https://www.notion.so/{created_id.replace('-', '')}",

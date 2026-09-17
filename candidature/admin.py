@@ -28,7 +28,7 @@ from typing import Any
 
 from notion_client import Client
 
-from .cv import DB_CANDIDATURES
+from .cv import DB_CANDIDATURES, DS_CANDIDATURES
 from .notion import normalize_notion_id, prop_value, query_database
 
 # ---------------------------------------------------------------------------
@@ -115,7 +115,7 @@ def cmd_list(argv: list[str] | None = None, *, notion_token: str | None = None) 
 
     notion = Client(auth=notion_token)
     _log("📥 Chargement des candidatures…")
-    pages = query_database(notion, DB_CANDIDATURES)
+    pages = query_database(notion, DB_CANDIDATURES, DS_CANDIDATURES)
     _log(f"   → {len(pages)} candidature(s)")
 
     items = [_page_to_item(p) for p in pages]

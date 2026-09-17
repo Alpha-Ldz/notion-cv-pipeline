@@ -61,24 +61,18 @@ def _parse_paragraphs(lettre_text: str, name: str) -> tuple[list[str], str]:
             continue
         body_lines.append(stripped)
 
-    current: list[str] = []
+    # Re-split raw text on blank lines to detect paragraph boundaries,
+    # then re-apply the salutation/closing markers within each block.
+    raw_blocks = lettre_text.strip().split("\n\n")
     paragraphs: list[str] = []
-    for line in body_lines:
-        low = line.lower()
-        if low.startswith(("madame", "dear ", "bonjour,", "bonjour\n", "monsieur")):
-            if current:
-                paragraphs.append(" ".join(current))
-                current = []
-            paragraphs.append(line)
-        elif low.startswith(("cordialement", "best regards")):
-            if current:
-                paragraphs.append(" ".join(current))
-                current = []
-            paragraphs.append(line)
-        else:
-            current.append(line)
-    if current:
-        paragraphs.append(" ".join(current))
+    for block in raw_blocks:
+        text = " ".join(
+            l.strip() for l in block.strip().splitlines() if l.strip()
+            and l.strip() not in (name, name.upper())
+        )
+        if not text:
+            continue
+        paragraphs.append(text)
 
     return paragraphs, signature_name or name
 

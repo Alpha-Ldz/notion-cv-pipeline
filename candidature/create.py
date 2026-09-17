@@ -29,8 +29,9 @@ from typing import Any
 
 from notion_client import Client
 
-from .cv import DB_CANDIDATURES, generate_cv_from_candidature
+from .cv import DB_CANDIDATURES, DS_CANDIDATURES, generate_cv_from_candidature
 from .lettre import generate_lettre
+from .notion import query_database
 from .relations import all_experience_ids, resolve_skills
 
 
@@ -193,20 +194,17 @@ def find_duplicates(notion: Client, entreprise: str, poste: str) -> list[str]:
     """Return page IDs matching (Entreprise title, Poste rich_text) exactly
     after case-insensitive, whitespace-trimmed comparison.
 
-    Uses `databases.query` with a broad filter (Entreprise title equals) and
-    a Python-side exact check for robustness.
+    Fetches the full Candidatures database via `query_database` (which
+    handles the 2025 data-sources fallback) and filters in Python. The
+    Candidatures DB stays small enough for this to be fast, and it keeps
+    us decoupled from server-side filter API differences between the
+    legacy `databases.query` and the newer `data_sources.query` endpoints.
     """
-    resp = notion.databases.query(
-        database_id=DB_CANDIDATURES,
-        filter={
-            "property": "Entreprise",
-            "title": {"equals": entreprise.strip()},
-        },
-    )
+    pages = query_database(notion, DB_CANDIDATURES, DS_CANDIDATURES)
     target_entreprise = _norm(entreprise)
     target_poste = _norm(poste)
     matches: list[str] = []
-    for page in resp.get("results", []):
+    for page in pages:
         if _norm(_extract_title(page, "Entreprise")) != target_entreprise:
             continue
         if _norm(_extract_rich_text(page, "Poste")) != target_poste:

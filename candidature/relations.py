@@ -93,6 +93,22 @@ SKILLS: dict[str, dict] = {
         "category": "IA",
         "mandatory": True,
     },
+    # IA — frameworks ML
+    "PyTorch": {
+        "id": "3c0e3c6f-2d7c-8150-bf76-c12b5fb94026",
+        "category": "IA",
+        "mandatory": False,
+    },
+    "TensorFlow": {
+        "id": "3c0e3c6f-2d7c-8109-8c88-e323cbddbc03",
+        "category": "IA",
+        "mandatory": False,
+    },
+    "Keras": {
+        "id": "3c0e3c6f-2d7c-812f-adb1-eb101fd22ca6",
+        "category": "IA",
+        "mandatory": False,
+    },
     # IA — optional
     "LiteLLM": {
         "id": "343e3c6f-2d7c-8110-b770-e4d7a49f762e",
@@ -130,8 +146,28 @@ SKILLS: dict[str, dict] = {
         "category": "Data Engineering & Cloud",
         "mandatory": False,
     },
+    "Kafka": {
+        "id": "3c0e3c6f-2d7c-8150-8818-c0ba39af6ca0",
+        "category": "Data Engineering & Cloud",
+        "mandatory": False,
+    },
+    "MLOps": {
+        "id": "3c0e3c6f-2d7c-812c-9311-c9daad66ba1b",
+        "category": "Data Engineering & Cloud",
+        "mandatory": False,
+    },
     "Kestra": {
         "id": "2cbe3c6f-2d7c-81ea-8f89-c16f0a35f9e7",
+        "category": "Data Engineering & Cloud",
+        "mandatory": False,
+    },
+    "Power BI": {
+        "id": "3c0e3c6f-2d7c-8179-8e86-d9549e215376",
+        "category": "Data Engineering & Cloud",
+        "mandatory": False,
+    },
+    "Metabase": {
+        "id": "3c0e3c6f-2d7c-818c-a98f-dce9226365bb",
         "category": "Data Engineering & Cloud",
         "mandatory": False,
     },
